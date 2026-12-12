@@ -25,6 +25,22 @@ local following_mode = false
 local distance_to_front_vehicle = 9999
 local has_vehicle_ahead = false
 
+-- One pedal command: the lower of the set speed demand and the following demand, rate limited,
+-- with a dead band between throttle and brake. The throttle is capped, more while following, so
+-- automatic gearboxes don't kick down.
+local FOLLOW_GAP_GAIN     = 0.03  -- pedal per m of gap error
+local FOLLOW_SPEED_GAIN   = 0.12  -- pedal per m/s of closing speed
+local FOLLOW_MAX_THROTTLE = 0.45  -- throttle cap while following
+local MAX_THROTTLE        = 0.6   -- throttle cap at all times (no full throttle)
+local OVERSPEED_BRAKE     = 0.08  -- brake per m/s above the set speed (+ 2 m/s), downhill
+local DEAD_BAND           = 0.04  -- between these the car just coasts
+local PEDAL_RISE          = 0.8   -- per s: how fast the command goes up (more throttle, less brake)
+local PEDAL_FALL          = 2.5   -- per s: how fast it goes down (less throttle, more brake)
+local GAP_FILTER          = 5     -- 1/s, low pass on the measured gap
+
+local command = 0
+local gap_filtered = nil
+
 local function onToggled(acc_on)
   if acc_on then
     local display_speed = target_speed
@@ -57,6 +73,8 @@ local function onToggled(acc_on)
     veh:queueLuaCommand("electrics.values.accTargetSpeed = nil")
 
     ramped_target_speed = 0
+    command = 0
+    gap_filtered = nil
 
     ui_message("Adaptive Cruise Control switched OFF")
   end
@@ -298,26 +316,43 @@ local function update(dt, veh, system_params, aeb_params, front_sensor_data)
   --5 meter of leeway
   local following_distance = math.max(veh_props.speed * following_time, 5)
 
-  local output = maintainDistanceFromVehicleAhead(dt, veh, veh_props, aeb_params, distance, following_distance, true)
+  --Set speed demand (throttle only), ramped like BeamNG's cruiseControl.lua
+  if ramped_target_speed ~= target_speed then
+    local upper_limit = target_speed > ramped_target_speed and target_speed or ramped_target_speed
+    local lower_limit = target_speed < ramped_target_speed and target_speed or ramped_target_speed
+    ramped_target_speed = clamp(ramped_target_speed + fsign(target_speed - ramped_target_speed) * target_acceleration * dt, lower_limit, upper_limit)
+  end
+  local cmd = speed_pid:get(veh_props.speed, ramped_target_speed, dt)
+  local overspeed = veh_props.speed - target_speed - 2
+  if overspeed > 0 then cmd = -OVERSPEED_BRAKE * overspeed end
 
-  if output < 0 then
-    ramped_target_speed = veh_props.speed
-    speed_pid:reset()
-    speed_smooth:reset()
-  else
-    if veh_props.speed > target_speed then
-      maintainSetSpeed(dt, veh, veh_props, aeb_params)
-    else
-      if distance < following_distance * 1.5 then
-        maintainDistanceFromVehicleAhead(dt, veh, veh_props, aeb_params, distance, following_distance, false)
-
-        ramped_target_speed = veh_props.speed
-        speed_pid:reset()
-        speed_smooth:reset()
-      else
-        maintainSetSpeed(dt, veh, veh_props, aeb_params)
-      end
+  --Following demand, from the filtered gap and the closing speed (no derivative of a noisy gap)
+  if distance < 9000 then
+    gap_filtered = gap_filtered and (gap_filtered + (distance - gap_filtered) * math.min(1, dt * GAP_FILTER)) or distance
+    local closing = 0
+    if type(other_veh_vel) ~= "number" then
+      closing = (veh_props.velocity - other_veh_vel):dot(veh_props.dir)
     end
+    local follow_cmd = FOLLOW_GAP_GAIN * (gap_filtered - following_distance) - FOLLOW_SPEED_GAIN * closing
+    if follow_cmd < cmd then
+      cmd = math.min(follow_cmd, FOLLOW_MAX_THROTTLE)
+      --The set speed ramp restarts from the current speed when the road clears. The PID keeps its
+      --integral (the throttle that holds the speed), so it doesn't drop to zero and win the min.
+      ramped_target_speed = math.min(veh_props.speed, target_speed)
+    end
+  else
+    gap_filtered = nil
+  end
+
+  cmd = math.min(cmd, MAX_THROTTLE)
+
+  --Rate limit, then dead band
+  command = command + clamp(cmd - command, -PEDAL_FALL * dt, PEDAL_RISE * dt)
+  if math.abs(command) > DEAD_BAND then
+    accelerateVehicle(dt, veh, command)
+  else
+    veh:queueLuaCommand("electrics.values.throttleOverride = 0")
+    veh:queueLuaCommand("electrics.values.brakeOverride = 0")
   end
 end
 
