@@ -17,7 +17,8 @@ local fcm_system = require('scripts/driver_assistance_angelo234/forwardCollision
 local rcm_system = require('scripts/driver_assistance_angelo234/reverseCollisionMitigationSystem')
 local acc_system = require('scripts/driver_assistance_angelo234/accSystem')
 local hsa_system = require('scripts/driver_assistance_angelo234/hillStartAssistSystem')
---local auto_headlight_system = require('scripts/driver_assistance_angelo234/autoHeadlightSystem')
+local auto_headlight_system = require('scripts/driver_assistance_angelo234/autoHeadlightSystem')
+local lane_camera_system = require('scripts/driver_assistance_angelo234/laneCameraSystem')
 
 local first_update = true
 
@@ -29,8 +30,8 @@ local beeper_params = nil
 
 local fcm_system_on = true
 local rcm_system_on = true
-local auto_headlight_system_on = false
-local prev_auto_headlight_system_on = false
+local auto_headlight_system_on = true
+local lane_camera_system_on = true
 local acc_system_on = false
 
 local front_sensor_data = nil
@@ -39,6 +40,7 @@ local rear_sensor_data = nil
 local other_systems_timer = 0
 local hsa_system_update_timer = 0
 local auto_headlight_system_update_timer = 0
+local lane_camera_system_update_timer = 0
 
 M.curr_camera_mode = "orbit"
 M.prev_camera_mode = "orbit"
@@ -73,14 +75,18 @@ end
 
 local function onVehicleSwitched(oid, nid, player)
   init(player)
+
+  --The lights the assistant set were the old vehicle's
+  auto_headlight_system.onToggled(auto_headlight_system_on, nil)
 end
 
-local function onHeadlightsOff()
-  --auto_headlight_system.onHeadlightsOff()
+--Painted lines of the old level are gone
+local function onClientPostStartMission()
+  lane_camera_system.reset()
 end
 
-local function onHeadlightsOn()
-  --auto_headlight_system.onHeadlightsOn()
+local function onClientEndMission()
+  lane_camera_system.reset()
 end
 
 --Functions called with key binding
@@ -117,11 +123,10 @@ local function toggleRCMSystem()
 end
 
 local function toggleAutoHeadlightSystem()
-  --[[
-
   if not extra_utils.getPart("auto_headlight_angelo234") then return end
 
   auto_headlight_system_on = not auto_headlight_system_on
+  auto_headlight_system.onToggled(auto_headlight_system_on, be:getPlayerVehicle(0))
 
   local msg = nil
 
@@ -131,9 +136,24 @@ local function toggleAutoHeadlightSystem()
     msg = "OFF"
   end
 
-  ui_message("Auto Headlight Dimming switched " .. msg)
+  ui_message("High Beam Assistant switched " .. msg)
+end
 
-  ]]--
+local function toggleLaneCameraSystem()
+  if not extra_utils.getPart("lane_camera_angelo234") then return end
+
+  lane_camera_system_on = not lane_camera_system_on
+  lane_camera_system.onToggled(lane_camera_system_on, be:getPlayerVehicle(0))
+
+  local msg = nil
+
+  if lane_camera_system_on then
+    msg = "ON"
+  else
+    msg = "OFF"
+  end
+
+  ui_message("Lane Camera switched " .. msg)
 end
 
 local function setACCSystemOn(on)
@@ -305,33 +325,29 @@ local function onUpdate(dt)
     --p:add("hsa update")
   end
 
-  --AUTO HEADLIGHT SYSTEM DISABLED TEMPORARILY WHILE FINDING A FIX
-
-  --[[
-  --Update at 4 Hz
-  if auto_headlight_system_update_timer >= 0.25 then
+  --Update High Beam Assistant at 10 Hz
+  if auto_headlight_system_update_timer >= 0.1 then
     if extra_utils.getPart("auto_headlight_angelo234") and auto_headlight_system_on then
-      if front_sensor_data ~= nil then
-        if prev_auto_headlight_system_on ~= auto_headlight_system_on then
-          auto_headlight_system.systemSwitchedOn()
-        end
-
-        auto_headlight_system.update(auto_headlight_system_update_timer, my_veh, front_sensor_data[2])
-      end
-
-      auto_headlight_system_update_timer = 0
+      auto_headlight_system.update(auto_headlight_system_update_timer, my_veh)
     end
 
-    prev_auto_headlight_system_on = auto_headlight_system_on
-
-    --p:add("auto headlight update")
+    auto_headlight_system_update_timer = 0
   end
-  ]]--
+
+  --Update Lane Camera at 20 Hz
+  if lane_camera_system_update_timer >= 0.05 then
+    if extra_utils.getPart("lane_camera_angelo234") and lane_camera_system_on then
+      lane_camera_system.update(lane_camera_system_update_timer, my_veh)
+    end
+
+    lane_camera_system_update_timer = 0
+  end
 
   --Update timers for updating systems
   other_systems_timer = other_systems_timer + dt
   hsa_system_update_timer = hsa_system_update_timer + dt
   auto_headlight_system_update_timer = auto_headlight_system_update_timer + dt
+  lane_camera_system_update_timer = lane_camera_system_update_timer + dt
 
   --p:finish(true)
 end
@@ -342,11 +358,12 @@ end
 
 M.onExtensionLoaded = onExtensionLoaded
 M.onVehicleSwitched = onVehicleSwitched
-M.onHeadlightsOff = onHeadlightsOff
-M.onHeadlightsOn = onHeadlightsOn
+M.onClientPostStartMission = onClientPostStartMission
+M.onClientEndMission = onClientEndMission
 M.toggleFCMSystem = toggleFCMSystem
 M.toggleRCMSystem = toggleRCMSystem
 M.toggleAutoHeadlightSystem = toggleAutoHeadlightSystem
+M.toggleLaneCameraSystem = toggleLaneCameraSystem
 M.setACCSystemOn = setACCSystemOn
 M.toggleACCSystem = toggleACCSystem
 M.setACCSpeed = setACCSpeed

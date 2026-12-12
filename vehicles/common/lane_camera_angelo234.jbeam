@@ -1,0 +1,10 @@
+{
+    "lane_camera_angelo234": {
+        "information":{
+            "authors":"xilax24",
+            "name":"Lane Camera",
+            "value":250,
+        },
+        "slotType" : "lane_camera_angelo234",
+    },
+}

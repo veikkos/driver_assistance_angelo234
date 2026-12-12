@@ -1,8 +1,8 @@
 {
     "auto_headlight_angelo234": {
         "information":{
-            "authors":"angelo234",
-            "name":"Auto Headlight Dimming",
+            "authors":"angelo234, xilax24",
+            "name":"High Beam Assistant",
             "value":250,
         },
         "slotType" : "auto_headlight_angelo234",
